@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity Validations
+    function isValidPerson(data) {
+      return data.keys().hasAll(['type', 'gender', 'status', 'imageUrl', 'createdAt', 'reporterId', 'description', 'lastSeenLocation'])
+        && data.type in ['missing', 'found']
+        && data.gender in ['male', 'female', 'other', 'unknown']
+        && data.status in ['active', 'matched', 'resolved']
+        && data.imageUrl is string && data.imageUrl.size() < 2000000 
+        && data.description is string && data.description.size() <= 5000
+        && data.lastSeenLocation is string && data.lastSeenLocation.size() <= 1000
+        && (data.get('name', null) == null || (data.name is string && data.name.size() <= 500))
+        && (data.get('age', null) == null || (data.age is number))
+        && (data.get('facialFeatures', null) == null || (data.facialFeatures is string && data.facialFeatures.size() <= 10000))
+        && (data.get('lastSeenDate', null) == null || data.lastSeenDate is timestamp || data.lastSeenDate == request.time)
+        && (data.get('sourceUrl', null) == null || (data.sourceUrl is string && data.sourceUrl.size() <= 2000))
+        && (data.get('updatedAt', null) == null || data.updatedAt == request.time)
+        && (data.get('latitude', null) == null || data.latitude is number)
+        && (data.get('longitude', null) == null || data.longitude is number)
+        && (data.get('sourceType', null) == null || data.sourceType in ['manual', 'media', 'social']);
+    }
+
+    function isValidMatch(data) {
+      return data.keys().hasAll(['missingPersonId', 'foundPersonId', 'confidenceScore', 'status', 'createdAt'])
+        && isValidId(data.missingPersonId)
+        && isValidId(data.foundPersonId)
+        && data.confidenceScore is number && data.confidenceScore >= 0 && data.confidenceScore <= 1
+        && data.status in ['pending', 'verified', 'dismissed', 'active', 'confirmed']
+        && (data.get('aiAnalysis', null) == null || (data.aiAnalysis is string && data.aiAnalysis.size() <= 5000))
+        && (data.createdAt is timestamp || data.createdAt == request.time);
+    }
+
+    // Collection Rules
+    match /persons/{personId} {
+      allow read: if true; 
+      allow create: if isEmailVerified() && isValidPerson(incoming()) 
+                     && incoming().createdAt == request.time
+                     && incoming().reporterId == request.auth.uid;
+      allow update: if isEmailVerified() && (
+        // Action 1: Owner update
+        (existing().reporterId == request.auth.uid && 
+         isValidPerson(incoming()) &&
+         incoming().reporterId == existing().reporterId &&
+         incoming().createdAt == existing().createdAt &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'description', 'name', 'age', 'lastSeenLocation', 'facialFeatures', 'latitude', 'longitude', 'lastSeenDate', 'sourceUrl', 'sourceType', 'imageUrl', 'updatedAt']))
+        ||
+        // Action 2: Anyone can mark as resolved
+        (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) && 
+         incoming().status == 'resolved' && 
+         incoming().updatedAt == request.time)
+      );
+      allow delete: if isEmailVerified() && existing().reporterId == request.auth.uid;
+    }
+
+    match /matches/{matchId} {
+      allow read: if true; 
+      allow create: if isEmailVerified() && isValidMatch(incoming()) && incoming().createdAt == request.time;
+      allow update: if isEmailVerified() && isValidMatch(incoming())
+                     && incoming().createdAt == existing().createdAt
+                     && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false; 
+    }
+  }
+}

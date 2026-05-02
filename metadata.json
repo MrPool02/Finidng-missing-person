@@ -1,0 +1,13 @@
+{
+  "name": "Missing Person Identifier",
+  "description": "An AI-powered community intelligence platform for identifying and matching missing persons using computer vision and crowd-sourced data.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "Facial Recognition Integration",
+    "Real-time Matching Engine",
+    "Centralized Missing Persons Database"
+  ]
+}
